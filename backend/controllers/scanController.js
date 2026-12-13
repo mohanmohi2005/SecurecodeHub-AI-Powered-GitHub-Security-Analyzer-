@@ -31,9 +31,10 @@ const parseGitHubUrl = (urlStr) => {
 
 // Start a new scan (simulated or real Gemini analysis)
 export const startScan = async (req, res) => {
-  const { repositoryId, userId } = req.body;
+  const { repositoryId } = req.body;
+  const userId = req.user.id; // always the signed-in user, never a value from the client
 
-  if (!repositoryId || !userId) {
+  if (!repositoryId) {
     return res.status(400).json({ message: 'Repository ID and User ID are required.' });
   }
 
@@ -53,7 +54,7 @@ export const startScan = async (req, res) => {
     const userGithubToken = userDoc ? userDoc.githubAccessToken : null;
 
     const repository = await Repository.findById(repositoryId);
-    if (!repository) {
+    if (!repository || String(repository.userId) !== String(userId)) {
       scanHistory.status = 'failed';
       await scanHistory.save();
       return res.status(404).json({ message: 'Repository not found' });
@@ -129,6 +130,7 @@ export const startScan = async (req, res) => {
 
     let findings = [];
     let filesScannedCount = 0;
+    let notice = null; // shown to the user when no analysis could run
 
     if (fetchedFromGitHub && filesList.length > 0) {
       const { owner, repo } = gitInfo;
@@ -156,7 +158,8 @@ export const startScan = async (req, res) => {
             const content = await fileRes.text();
 
             // Send to Gemini
-            const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
+            // The key goes in a header, not the URL, so it cannot end up in logs.
+            const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${process.env.GEMINI_MODEL || 'gemini-3.8-flash'}:generateContent`;
             const prompt = `You are a static code analysis security scanner.
 Analyze the following source code file and identify any security vulnerabilities (e.g., SQL Injection, XSS, Hardcoded Credentials/Secrets, Command Injection, Insecure Deserialization, CSRF).
 
@@ -191,7 +194,7 @@ If no vulnerabilities are found, return an empty array [].`;
 
             const geminiRes = await fetch(geminiUrl, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
               body: JSON.stringify({
                 contents: [{ parts: [{ text: prompt }] }],
                 generationConfig: { responseMimeType: 'application/json' }
@@ -215,15 +218,12 @@ If no vulnerabilities are found, return an empty array [].`;
           }
         }
       } else {
-        // Mock scanner using files from GitHub tree
-        console.log('Gemini API key not configured. Using rule-based mock findings using GitHub file tree.');
-        findings = generateMockFindings(filesToScan);
+        notice = 'No AI key is configured on the server, so no security analysis was run. No findings are reported.';
+        console.log(notice);
       }
     } else {
-      // Complete fallback if GitHub repo can't be fetched
-      console.log('GitHub repository tree not accessible. Using fallback mock findings.');
-      filesScannedCount = 12;
-      findings = getFallbackMockFindings(gitInfo?.owner, gitInfo?.repo);
+      notice = 'The repository could not be read from GitHub, so no security analysis was run. No findings are reported.';
+      console.log(notice);
     }
 
     // Save findings to Vulnerability collection
@@ -274,7 +274,8 @@ If no vulnerabilities are found, return an empty array [].`;
 
     res.status(200).json({
       scanHistory,
-      vulnerabilities: vulnerabilityDocs
+      vulnerabilities: vulnerabilityDocs,
+      notice
     });
 
   } catch (error) {
@@ -288,6 +289,10 @@ If no vulnerabilities are found, return an empty array [].`;
 // Get scan results
 export const getScanResults = async (req, res) => {
   try {
+    const repo = await Repository.findById(req.params.repositoryId);
+    if (!repo || String(repo.userId) !== req.user.id) {
+      return res.status(404).json({ message: 'Repository not found' });
+    }
     const vulnerabilities = await Vulnerability.find({ repositoryId: req.params.repositoryId });
     res.status(200).json(vulnerabilities);
   } catch (error) {
@@ -299,6 +304,9 @@ export const getScanResults = async (req, res) => {
 // Get scan history for user
 export const getScanHistory = async (req, res) => {
   try {
+    if (req.params.userId !== req.user.id && req.user.role !== 'admin') {
+      return res.status(403).json({ message: 'Not allowed.' });
+    }
     const history = await ScanHistory.find({ userId: req.params.userId })
       .populate('repositoryId')
       .sort({ scanDate: -1 });
@@ -316,6 +324,9 @@ export const deleteScanHistory = async (req, res) => {
     const history = await ScanHistory.findById(id);
     if (!history) {
       return res.status(404).json({ message: 'Scan history not found.' });
+    }
+    if (String(history.userId) !== req.user.id && req.user.role !== 'admin') {
+      return res.status(403).json({ message: 'Not allowed.' });
     }
     // Delete all vulnerabilities associated with this repository scan
     await Vulnerability.deleteMany({ repositoryId: history.repositoryId });
@@ -362,265 +373,13 @@ const detectPrimaryLanguage = (files) => {
 };
 
 // Rule-based mock vulnerabilities based on actual file paths found in repository
-const generateMockFindings = (files) => {
-  const findings = [];
-  files.forEach((file, idx) => {
-    const path = file.path;
-    if (path.includes('db') || path.includes('user') || path.includes('controller')) {
-      findings.push({
-        fileName: path,
-        lineNumber: 18,
-        issue: 'SQL Injection via String Concatenation',
-        severity: 'Critical',
-        severityProbability: 98,
-        description: 'User input parameters are directly concatenated into the database query, allowing malicious SQL commands to be executed.',
-        recommendation: 'Use parameterized queries or ORM bindings instead of string concatenation.',
-        vulnerableCode: `const query = "SELECT * FROM users WHERE username = '" + req.body.username + "'";`,
-        secureCode: 'const user = await User.findOne({ username: req.body.username });',
-        owasp: 'A03:2021-Injection',
-        cwe: 'CWE-89',
-        confidence: 'High',
-        aiVerified: false,
-        exploitDemo: {
-          input: "' OR 1=1 --",
-          result: "Login Bypass / Returns all users",
-          reason: "The input is directly concatenated into the SQL query without sanitization, altering the query logic."
-        }
-      });
-    }
-    if (path.includes('auth') || path.includes('config') || path.includes('server') || path.includes('index')) {
-      if (idx % 2 === 0) {
-        findings.push({
-          fileName: path,
-          lineNumber: 8,
-          issue: 'Hardcoded Cryptographic Secret Key',
-          severity: 'High',
-          severityProbability: 92,
-          description: 'A hardcoded signature secret key was found in source files. If these files are pushed to public version control, the secret can be leaked.',
-          recommendation: 'Move sensitive credentials and secret keys to environment variables.',
-          vulnerableCode: `const secret = 'super-secret-key-12345';\nconst token = jwt.sign({ id: user._id }, secret);`,
-          secureCode: 'const secret = process.env.JWT_SECRET;\nconst token = jwt.sign({ id: user._id }, secret);',
-          owasp: 'A02:2021-Cryptographic Failures',
-          cwe: 'CWE-798',
-          confidence: 'High',
-          aiVerified: false,
-          exploitDemo: {
-            input: "N/A (Source code access)",
-            result: "Attacker can forge JWT tokens",
-            reason: "Hardcoded secrets allow anyone with source code access to sign malicious tokens."
-          }
-        });
-      }
-    }
-  });
-  return findings;
-};
-
-// Fallback findings when repository tree is completely inaccessible
-const getFallbackMockFindings = (owner, repo) => {
-  const name = repo ? repo.toLowerCase() : '';
-  
-  // 1. Frontend / UI portfolios fallback
-  if (name.includes('portfolio') || name.includes('cv') || name.includes('react') || name.includes('frontend')) {
-    return [
-      {
-        fileName: 'src/components/ContactForm.jsx',
-        lineNumber: 22,
-        issue: 'Cross-Site Scripting (XSS) via dangerouslySetInnerHTML',
-        severity: 'High',
-        severityProbability: 88,
-        description: 'User input from contact form fields is rendered directly into the HTML document using dangerouslySetInnerHTML, which could allow arbitrary script execution if the input is not sanitized.',
-        recommendation: 'Render user-supplied text safely as standard React children or use a sanitization library like DOMPurify before dangerouslySetInnerHTML.',
-        vulnerableCode: '<div dangerouslySetInnerHTML={{ __html: userFeedback }} />',
-        secureCode: '<div>{userFeedback}</div>',
-        owasp: 'A03:2021-Injection',
-        cwe: 'CWE-79',
-        confidence: 'High',
-        aiVerified: false,
-        exploitDemo: {
-          input: "<img src=x onerror=alert(1)>",
-          result: "JavaScript execution in victim's browser",
-          reason: "User input is rendered into the DOM without escaping or sanitizing HTML tags."
-        }
-      },
-      {
-        fileName: 'package.json',
-        lineNumber: 18,
-        issue: 'Outdated Dependency with Known Vulnerability',
-        severity: 'Medium',
-        severityProbability: 75,
-        description: 'The package "axios" is resolved at a version containing known high-severity denial-of-service vulnerabilities.',
-        recommendation: 'Upgrade "axios" to version 1.7.2 or newer.',
-        vulnerableCode: '"axios": "^0.21.1"',
-        secureCode: '"axios": "^1.7.2"',
-        owasp: 'A06:2021-Vulnerable and Outdated Components',
-        cwe: 'CWE-1395',
-        confidence: 'High',
-        aiVerified: false,
-        exploitDemo: {
-          input: "Specially crafted large payload",
-          result: "Denial of Service (Server crash)",
-          reason: "Known vulnerability in old axios versions allows regex denial of service (ReDoS)."
-        }
-      }
-    ];
-  }
-
-  // 2. Python / AI agents fallback
-  if (name.includes('agent') || name.includes('ai') || name.includes('research') || name.includes('python')) {
-    return [
-      {
-        fileName: 'research_agent.py',
-        lineNumber: 34,
-        issue: 'Unsafe Deserialization via yaml.load',
-        severity: 'Critical',
-        severityProbability: 99,
-        description: 'Using yaml.load on untrusted input can lead to arbitrary code execution. PyYAML has known vulnerabilities when parsing untrusted objects without SafeLoader.',
-        recommendation: 'Use yaml.safe_load instead of yaml.load to restrict deserialization to basic python types.',
-        vulnerableCode: 'config = yaml.load(user_config_file)',
-        secureCode: 'config = yaml.safe_load(user_config_file)',
-        owasp: 'A08:2021-Software and Data Integrity Failures',
-        cwe: 'CWE-502',
-        confidence: 'High',
-        aiVerified: false,
-        exploitDemo: {
-          input: "!!python/object/apply:os.system ['id']",
-          result: "Arbitrary command execution on the server",
-          reason: "yaml.load executes python functions embedded in YAML tags."
-        }
-      },
-      {
-        fileName: 'config.py',
-        lineNumber: 12,
-        issue: 'Hardcoded OpenAI / LLM API Key',
-        severity: 'High',
-        severityProbability: 95,
-        description: 'An API key was found hardcoded directly in the python config module. Secret keys should never be committed to source code control.',
-        recommendation: 'Load secret API credentials from environment variables using os.getenv.',
-        vulnerableCode: 'OPENAI_API_KEY = "sk-proj-12345XYZABC..."',
-        secureCode: 'OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")',
-        owasp: 'A02:2021-Cryptographic Failures',
-        cwe: 'CWE-798',
-        confidence: 'High',
-        aiVerified: false,
-        exploitDemo: {
-          input: "N/A (Source code access)",
-          result: "Attacker can use the API key to accrue charges",
-          reason: "Hardcoded API keys are easily extractable if the repository is public."
-        }
-      }
-    ];
-  }
-
-  // 3. Standard Node/Express backend fallback (e.g. NodeGoat)
-  return [
-    {
-      fileName: 'controllers/authController.js',
-      lineNumber: 14,
-      issue: 'Weak Password Hashing Algorithm (MD5)',
-      severity: 'High',
-      severityProbability: 94,
-      description: 'The application uses MD5 to hash user passwords, which is cryptographically broken and vulnerable to rainbow table attacks.',
-      recommendation: 'Use bcrypt or Argon2id with a strong work factor for secure password hashing.',
-      vulnerableCode: 'const hash = crypto.createHash("md5").update(password).digest("hex");',
-      secureCode: 'const salt = await bcrypt.genSalt(10);\nconst hash = await bcrypt.hash(password, salt);',
-      owasp: 'A02:2021-Cryptographic Failures',
-      cwe: 'CWE-328',
-      confidence: 'High',
-      aiVerified: false,
-      exploitDemo: {
-        input: "Database leak",
-        result: "Passwords cracked instantly using Rainbow Tables",
-        reason: "MD5 is a fast hashing algorithm without salts, making it trivial to reverse using precomputed hashes."
-      }
-    },
-    {
-      fileName: 'config/db.js',
-      lineNumber: 8,
-      issue: 'Hardcoded MongoDB Credentials',
-      severity: 'Critical',
-      severityProbability: 100,
-      description: 'A database connection string containing a username and password is hardcoded directly in the database config file.',
-      recommendation: 'Move the database connection string to environment variables (e.g. process.env.MONGODB_URI).',
-      vulnerableCode: 'const dbUri = "mongodb+srv://admin:pass123@cluster.mongodb.net/db";',
-      secureCode: 'const dbUri = process.env.MONGODB_URI;',
-      owasp: 'A02:2021-Cryptographic Failures',
-      cwe: 'CWE-798',
-      confidence: 'High',
-      aiVerified: false,
-      exploitDemo: {
-        input: "N/A (Source code access)",
-        result: "Attacker gains full access to database",
-        reason: "Hardcoded credentials in the source code can be extracted."
-      }
-    },
-    {
-      fileName: 'server.js',
-      lineNumber: 22,
-      issue: 'Missing Rate Limiting',
-      severity: 'Medium',
-      severityProbability: 82,
-      description: 'The application does not implement rate limiting on API endpoints, leaving it vulnerable to brute force and denial-of-service attacks.',
-      recommendation: 'Use a rate limiting middleware like express-rate-limit.',
-      vulnerableCode: 'app.post("/api/login", authController.login);',
-      secureCode: 'const rateLimit = require("express-rate-limit");\napp.use("/api/", rateLimit({ windowMs: 15*60*1000, max: 100 }));',
-      owasp: 'A04:2021-Insecure Design',
-      cwe: 'CWE-770',
-      confidence: 'Medium',
-      aiVerified: false,
-      exploitDemo: {
-        input: "10,000 requests per second to /api/login",
-        result: "Server becomes unresponsive",
-        reason: "Lack of rate limiting allows attackers to exhaust server resources."
-      }
-    },
-    {
-      fileName: 'routes/api.js',
-      lineNumber: 45,
-      issue: 'Broken Access Control (IDOR)',
-      severity: 'High',
-      severityProbability: 89,
-      description: 'The endpoint fetches user records using a direct ID from the request URL without verifying if the logged-in user has permission to access that specific ID.',
-      recommendation: 'Implement authorization checks to ensure the requested resource belongs to the authenticated user.',
-      vulnerableCode: 'const user = await User.findById(req.params.id);',
-      secureCode: 'if (req.user.id !== req.params.id) throw new Error("Unauthorized");\nconst user = await User.findById(req.params.id);',
-      owasp: 'A01:2021-Broken Access Control',
-      cwe: 'CWE-639',
-      confidence: 'High',
-      aiVerified: false,
-      exploitDemo: {
-        input: "GET /api/users/999 (where 999 is admin's ID)",
-        result: "Returns admin's private details",
-        reason: "The server trusts the requested ID without checking if the current user owns it."
-      }
-    },
-    {
-      fileName: 'controllers/userController.js',
-      lineNumber: 12,
-      issue: 'Insecure Direct Object Reference (Mass Assignment)',
-      severity: 'Medium',
-      severityProbability: 78,
-      description: 'The application updates user models directly from the request body without filtering out sensitive fields like roles or permissions.',
-      recommendation: 'Explicitly whitelist the fields that can be updated (e.g., name, email) and ignore role or admin flags.',
-      vulnerableCode: 'Object.assign(user, req.body);\nawait user.save();',
-      secureCode: 'user.name = req.body.name;\nuser.email = req.body.email;\nawait user.save();',
-      owasp: 'A08:2021-Software and Data Integrity Failures',
-      cwe: 'CWE-915',
-      confidence: 'Medium',
-      aiVerified: false,
-      exploitDemo: {
-        input: '{"name": "Hacker", "isAdmin": true}',
-        result: "Attacker account is elevated to Admin",
-        reason: "Object.assign blindly applies all JSON fields to the user model, including restricted fields."
-      }
-    }
-  ];
-};
-
 // Get security scan stats for dashboard
 export const getScanStats = async (req, res) => {
   try {
     const { userId } = req.params;
+    if (userId !== req.user.id && req.user.role !== 'admin') {
+      return res.status(403).json({ message: 'Not allowed.' });
+    }
 
     // Count repositories
     const totalRepos = await Repository.countDocuments({ userId });

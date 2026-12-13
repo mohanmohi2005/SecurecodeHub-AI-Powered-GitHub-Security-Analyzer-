@@ -3,7 +3,7 @@ import MainLayout from '../components/MainLayout';
 import { ShieldAlert, Users, Server, Activity, Database, CheckCircle, AlertTriangle, Loader2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { Navigate } from 'react-router-dom';
-import axios from 'axios';
+import api from '../lib/api';
 
 const AdminPanel = () => {
   const { user } = useAuth();
@@ -15,7 +15,7 @@ const AdminPanel = () => {
       try {
         const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
         // Note: in a real app you might need withCredentials: true or passing the token
-        const res = await axios.get(`${API_URL}/api/admin/recent-activity`);
+        const res = await api.get(`/api/admin/recent-activity`);
         setActivities(res.data);
       } catch (err) {
         console.error('Failed to fetch recent activity:', err);

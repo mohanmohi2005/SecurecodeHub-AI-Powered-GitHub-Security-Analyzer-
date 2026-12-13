@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import MainLayout from '../components/MainLayout';
 import { History, Play, Trash2, CheckCircle, Clock, AlertTriangle, ArrowRight, Loader2 } from 'lucide-react';
-import axios from 'axios';
+import api from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
 const ScanHistory = () => {
@@ -16,7 +16,7 @@ const ScanHistory = () => {
       if (!userId) return;
 
       const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
-      const response = await axios.get(`${API_URL}/api/scan/history/${userId}`);
+      const response = await api.get(`/api/scan/history/${userId}`);
       setHistoryList(response.data);
     } catch (error) {
       console.error('Error fetching scan history:', error);
@@ -38,7 +38,7 @@ const ScanHistory = () => {
 
     try {
       const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
-      await axios.delete(`${API_URL}/api/scan/history/${id}`);
+      await api.delete(`/api/scan/history/${id}`);
       
       // Update local state
       setHistoryList(historyList.filter(item => item._id !== id));

@@ -1,35 +1,38 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import axios from 'axios';
+import api, { TOKEN_KEY, USER_KEY } from '../lib/api';
 
 const AuthContext = createContext(null);
-
-// Get the backend API URL from env, default to local port 5000
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    // Check if user is logged in via localStorage
-    const savedUser = localStorage.getItem('securecodehub_user');
-    if (savedUser) {
+    // Restore the session only when both the token and the saved user are present
+    const savedUser = localStorage.getItem(USER_KEY);
+    const token = localStorage.getItem(TOKEN_KEY);
+    if (savedUser && token) {
       try {
         setUser(JSON.parse(savedUser));
       } catch (e) {
-        localStorage.removeItem('securecodehub_user');
+        localStorage.removeItem(USER_KEY);
+        localStorage.removeItem(TOKEN_KEY);
       }
+    } else {
+      localStorage.removeItem(USER_KEY);
+      localStorage.removeItem(TOKEN_KEY);
     }
     setLoading(false);
   }, []);
 
   const login = async (email, password) => {
     try {
-      const response = await axios.post(`${API_URL}/login`, { email, password });
-      const userData = response.data;
-      
+      const response = await api.post('/login', { email, password });
+      const { token, user: userData } = response.data;
+
+      localStorage.setItem(TOKEN_KEY, token);
+      localStorage.setItem(USER_KEY, JSON.stringify(userData));
       setUser(userData);
-      localStorage.setItem('securecodehub_user', JSON.stringify(userData));
       return { success: true };
     } catch (error) {
       const errorMsg = error.response?.data?.message || 'Login failed. Please check your credentials.';
@@ -39,8 +42,7 @@ export const AuthProvider = ({ children }) => {
 
   const register = async (name, email, password) => {
     try {
-      await axios.post(`${API_URL}/register`, { name, email, password });
-      
+      await api.post('/register', { name, email, password });
       return { success: true };
     } catch (error) {
       const errorMsg = error.response?.data?.message || 'Registration failed. Try a different email.';
@@ -50,12 +52,13 @@ export const AuthProvider = ({ children }) => {
 
   const logout = () => {
     setUser(null);
-    localStorage.removeItem('securecodehub_user');
+    localStorage.removeItem(USER_KEY);
+    localStorage.removeItem(TOKEN_KEY);
   };
 
   const deleteAccount = async (userId) => {
     try {
-      await axios.delete(`${API_URL}/delete-account/${userId}`);
+      await api.delete(`/delete-account/${userId}`);
       logout();
       return { success: true };
     } catch (error) {

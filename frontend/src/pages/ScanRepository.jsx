@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import MainLayout from '../components/MainLayout';
 import { ShieldAlert, GitBranch, Github, Loader2, LinkIcon, BookMarked, Lock, Globe } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import axios from 'axios';
+import api from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
 const ScanRepository = () => {
@@ -25,7 +25,7 @@ const ScanRepository = () => {
     // Check GitHub status on mount
     const checkGithubStatus = async () => {
       try {
-        const response = await axios.get(`${API_URL}/api/github/status?userId=${user?._id || user?.id}`);
+        const response = await api.get(`/api/github/status?userId=${user?._id || user?.id}`);
         setIsGithubConnected(response.data.isConnected);
         if (response.data.isConnected) {
           setGithubUsername(response.data.githubUsername);
@@ -45,7 +45,7 @@ const ScanRepository = () => {
   const fetchRepos = async () => {
     setLoadingRepos(true);
     try {
-      const response = await axios.get(`${API_URL}/api/github/repos?userId=${user?._id || user?.id}`);
+      const response = await api.get(`/api/github/repos?userId=${user?._id || user?.id}`);
       setGithubRepos(response.data.repos);
     } catch (error) {
       console.error("Failed to fetch repos:", error);
@@ -58,7 +58,7 @@ const ScanRepository = () => {
     if (e) e.preventDefault();
     try {
       console.log("Attempting to fetch auth URL from:", `${API_URL}/api/github/auth`);
-      const response = await axios.get(`${API_URL}/api/github/auth`);
+      const response = await api.get(`/api/github/auth`);
       if (!response.data || !response.data.url) {
         throw new Error("Backend did not return a valid URL. Response: " + JSON.stringify(response.data));
       }
@@ -74,7 +74,7 @@ const ScanRepository = () => {
     setScanning(true);
     try {
       // 1. Add repository to database
-      const response = await axios.post(`${API_URL}/api/repository/add`, {
+      const response = await api.post(`/api/repository/add`, {
         repositoryUrl: urlToScan,
         branch: branchToScan,
         userId: user?._id || user?.id
@@ -82,11 +82,11 @@ const ScanRepository = () => {
       
       const repositoryId = response.data._id;
 
-      // 2. Trigger the actual security scan
-      await axios.post(`${API_URL}/api/scan/start`, {
-        repositoryId,
-        userId: user?._id || user?.id
-      });
+      // 2. Trigger the actual security scan (the server uses the signed-in user)
+      const scanResponse = await api.post(`/api/scan/start`, { repositoryId });
+      if (scanResponse.data?.notice) {
+        alert(scanResponse.data.notice);
+      }
 
       // 3. Navigate to results page
       navigate(`/results/${repositoryId}`);

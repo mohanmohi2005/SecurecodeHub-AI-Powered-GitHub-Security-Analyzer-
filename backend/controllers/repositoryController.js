@@ -3,10 +3,11 @@ import User from '../models/User.js';
 
 export const addRepository = async (req, res) => {
   try {
-    const { repositoryUrl, branch, userId } = req.body;
+    const { repositoryUrl, branch } = req.body;
+    const userId = req.user.id;
 
-    if (!repositoryUrl || !userId) {
-      return res.status(400).json({ message: 'Repository URL and User ID are required.' });
+    if (!repositoryUrl || typeof repositoryUrl !== 'string') {
+      return res.status(400).json({ message: 'Repository URL is required.' });
     }
 
     // Extract repository name from URL
@@ -67,7 +68,7 @@ export const addRepository = async (req, res) => {
 export const getRepository = async (req, res) => {
   try {
     const repository = await Repository.findById(req.params.id);
-    if (!repository) {
+    if (!repository || String(repository.userId) !== req.user.id) {
       return res.status(404).json({ message: 'Repository not found' });
     }
     res.status(200).json(repository);
@@ -80,18 +81,18 @@ export const getRepository = async (req, res) => {
 export const getRepositoryFile = async (req, res) => {
   try {
     const { id } = req.params;
-    const { filePath, userId } = req.query;
+    const { filePath } = req.query;
 
-    if (!filePath || !userId) {
-      return res.status(400).json({ message: 'filePath and userId are required.' });
+    if (typeof filePath !== 'string' || !filePath || filePath.includes('..')) {
+      return res.status(400).json({ message: 'A valid filePath is required.' });
     }
 
     const repository = await Repository.findById(id);
-    if (!repository) {
+    if (!repository || String(repository.userId) !== req.user.id) {
       return res.status(404).json({ message: 'Repository not found' });
     }
 
-    const userDoc = await User.findById(userId).select('+githubAccessToken');
+    const userDoc = await User.findById(req.user.id).select('+githubAccessToken');
     const githubToken = userDoc ? userDoc.githubAccessToken : process.env.GITHUB_TOKEN;
 
     // Parse owner and repo

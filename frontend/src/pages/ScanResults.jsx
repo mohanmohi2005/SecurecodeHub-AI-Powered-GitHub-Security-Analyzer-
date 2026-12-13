@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import MainLayout from '../components/MainLayout';
 import { useParams } from 'react-router-dom';
 import { ShieldCheck, Code, AlertTriangle, Cpu, Terminal, Loader2, Activity, Shield, TrendingUp, CheckCircle, Lightbulb, GitMerge, BookOpen, Wrench } from 'lucide-react';
-import axios from 'axios';
+import api from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { Chart as ChartJS, ArcElement, Tooltip as ChartTooltip, Legend, CategoryScale, LinearScale, BarElement, Title } from 'chart.js';
 import { Doughnut, Bar } from 'react-chartjs-2';
@@ -30,11 +30,11 @@ const ScanResults = () => {
         const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
         
         // Fetch repository details
-        const repoResponse = await axios.get(`${API_URL}/api/repository/${id}`);
+        const repoResponse = await api.get(`/api/repository/${id}`);
         setRepoDetails(repoResponse.data);
 
         // Fetch vulnerabilities/scan results
-        const scanResponse = await axios.get(`${API_URL}/api/scan/results/${id}`);
+        const scanResponse = await api.get(`/api/scan/results/${id}`);
         setVulnerabilities(scanResponse.data);
         if (scanResponse.data.length > 0) {
           setSelectedVulnerability(scanResponse.data[0]);
@@ -55,7 +55,7 @@ const ScanResults = () => {
         setFileContent(''); // Clear previous content
         try {
           const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
-          const res = await axios.get(`${API_URL}/api/repository/${id}/file?filePath=${selectedVulnerability.fileName}&userId=${user._id || user.id}`);
+          const res = await api.get(`/api/repository/${id}/file?filePath=${encodeURIComponent(selectedVulnerability.fileName)}`);
           setFileContent(res.data.content);
         } catch(e) {
           console.error(e);

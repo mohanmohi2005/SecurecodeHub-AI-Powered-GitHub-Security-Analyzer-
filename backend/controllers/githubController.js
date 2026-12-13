@@ -11,10 +11,11 @@ export const getGithubAuthUrl = (req, res) => {
 };
 
 export const handleGithubCallback = async (req, res) => {
-  const { code, userId } = req.body;
+  const { code } = req.body;
+  const userId = req.user.id;
 
-  if (!code || !userId) {
-    return res.status(400).json({ error: 'Code and userId are required' });
+  if (!code || typeof code !== 'string') {
+    return res.status(400).json({ error: 'Authorization code is required' });
   }
 
   try {
@@ -61,8 +62,7 @@ export const handleGithubCallback = async (req, res) => {
 
 export const getGithubStatus = async (req, res) => {
   try {
-    const { userId } = req.query;
-    if (!userId) return res.status(400).json({ error: 'UserId is required' });
+    const userId = req.user.id;
 
     const user = await User.findById(userId);
     if (!user) return res.status(404).json({ error: 'User not found' });
@@ -78,8 +78,7 @@ export const getGithubStatus = async (req, res) => {
 
 export const getGithubRepos = async (req, res) => {
   try {
-    const { userId } = req.query;
-    if (!userId) return res.status(400).json({ error: 'UserId is required' });
+    const userId = req.user.id;
 
     const user = await User.findById(userId).select('+githubAccessToken');
     if (!user || !user.githubAccessToken) {

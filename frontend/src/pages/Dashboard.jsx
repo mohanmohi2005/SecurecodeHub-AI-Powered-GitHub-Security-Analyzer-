@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import MainLayout from '../components/MainLayout';
 import { Shield, Wrench, Activity, CreditCard, FileCode, AlertTriangle, Loader2 } from 'lucide-react';
-import axios from 'axios';
+import api from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
 const Dashboard = () => {
@@ -21,7 +21,7 @@ const Dashboard = () => {
         if (!userId) return;
 
         const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
-        const response = await axios.get(`${API_URL}/api/scan/stats/${userId}`);
+        const response = await api.get(`/api/scan/stats/${userId}`);
         setStatsData(response.data);
       } catch (error) {
         console.error('Error fetching dashboard stats:', error);

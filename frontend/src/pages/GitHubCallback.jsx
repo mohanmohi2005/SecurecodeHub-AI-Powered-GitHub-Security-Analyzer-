@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import axios from 'axios';
+import api from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { Loader2, CheckCircle, XCircle } from 'lucide-react';
 
@@ -29,7 +29,7 @@ const GitHubCallback = () => {
     const connectGitHub = async () => {
       try {
         const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
-        await axios.post(`${API_URL}/api/github/callback`, {
+        await api.post(`/api/github/callback`, {
           code,
           userId: user?._id || user?.id
         });
