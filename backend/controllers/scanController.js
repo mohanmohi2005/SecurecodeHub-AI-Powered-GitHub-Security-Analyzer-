@@ -139,7 +139,8 @@ export const startScan = async (req, res) => {
       filesScannedCount = filesList.length;
 
       if (isGeminiConfigured) {
-        console.log(`Real Gemini scan requested for ${filesToScan.length} files...`);
+        console.log(`Real Gemini scan requested for ${filesToScan.length} files out of ${filesList.length} total source files...`);
+        console.log("Files to scan:", filesToScan.map(f => f.path));
         for (const file of filesToScan) {
           try {
             const githubToken = userGithubToken || process.env.GITHUB_TOKEN;
@@ -204,14 +205,31 @@ If no vulnerabilities are found, return an empty array [].`;
             if (geminiRes.ok) {
               const resData = await geminiRes.json();
               const textOutput = resData.candidates?.[0]?.content?.parts?.[0]?.text;
+              console.log(`Gemini response for ${file.path}: ${textOutput ? textOutput.substring(0, 200) + '...' : '(empty)'}`);
               if (textOutput) {
-                const parsedFindings = JSON.parse(textOutput);
-                if (Array.isArray(parsedFindings)) {
-                  findings.push(...parsedFindings);
+                // Strip markdown code fences if present
+                let cleanJson = textOutput.trim();
+                if (cleanJson.startsWith('```')) {
+                  cleanJson = cleanJson.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
                 }
+                try {
+                  const parsedFindings = JSON.parse(cleanJson);
+                  if (Array.isArray(parsedFindings)) {
+                    console.log(`Found ${parsedFindings.length} vulnerabilities in ${file.path}`);
+                    findings.push(...parsedFindings);
+                  } else {
+                    console.warn(`Gemini returned non-array for ${file.path}:`, typeof parsedFindings);
+                  }
+                } catch (parseErr) {
+                  console.error(`JSON parse failed for ${file.path}:`, parseErr.message);
+                  console.error('Raw Gemini output:', textOutput.substring(0, 500));
+                }
+              } else {
+                console.warn(`Gemini returned empty text for ${file.path}`);
               }
             } else {
-              console.error(`Gemini API call failed with status: ${geminiRes.status}`);
+              const errBody = await geminiRes.text().catch(() => '');
+              console.error(`Gemini API call failed for ${file.path} with status: ${geminiRes.status}`, errBody.substring(0, 300));
             }
           } catch (fileErr) {
             console.error(`Error scanning file ${file.path} with Gemini:`, fileErr);
