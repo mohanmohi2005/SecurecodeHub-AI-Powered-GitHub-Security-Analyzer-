@@ -102,7 +102,7 @@ export const startScan = async (req, res) => {
             filesList = data.tree.filter(item => {
               if (item.type !== 'blob') return false;
               const path = item.path.toLowerCase();
-              if (path.includes('node_modules/') || path.includes('.git/') || path.includes('dist/') || path.includes('build/') || path.includes('package-lock.json')) {
+              if (path.includes('node_modules/') || path.includes('.git/') || path.includes('dist/') || path.includes('build/') || path.includes('package-lock.json') || path.includes('/vendor/') || path.includes('.min.')) {
                 return false;
               }
               return /\.(js|jsx|ts|tsx|py|java|go|php|rb|c|cpp)$/i.test(item.path);
@@ -135,7 +135,22 @@ export const startScan = async (req, res) => {
     if (fetchedFromGitHub && filesList.length > 0) {
       const { owner, repo } = gitInfo;
       // Pick up to 5 interesting files to scan to avoid rate limits / long delays
-      const filesToScan = filesList.slice(0, 5);
+      // Prioritize application source files over vendor/asset/config files
+      const prioritized = filesList.filter(f => {
+        const p = f.path.toLowerCase();
+        // Skip vendor libraries, static assets, configs, and test fixtures
+        if (p.includes('/vendor/') || p.includes('/assets/') || p.includes('/public/') ||
+            p.includes('/dist/') || p.includes('/min/') || p.includes('.min.') ||
+            p.includes('/test/') || p.includes('/spec/') || p.includes('__test') ||
+            p.includes('gruntfile') || p.includes('gulpfile') || p.includes('webpack.config') ||
+            p.includes('jest.config') || p.includes('.eslint') || p.includes('babel.config')) {
+          return false;
+        }
+        return true;
+      });
+      // Use prioritized files if available, otherwise fall back to all files
+      const candidates = prioritized.length > 0 ? prioritized : filesList;
+      const filesToScan = candidates.slice(0, 10);
       filesScannedCount = filesList.length;
 
       if (isGeminiConfigured) {
