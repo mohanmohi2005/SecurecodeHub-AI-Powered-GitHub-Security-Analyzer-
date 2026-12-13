@@ -260,7 +260,7 @@ If no vulnerabilities are found, return an empty array [].`;
       console.log(notice);
     }
 
-    console.log(`Total findings from all files: ${findings.length}`);
+    console.log('Total findings from all files: ' + findings.length);
     // Save findings to Vulnerability collection
     const vulnerabilityDocs = findings.map(f => ({
       repositoryId,
