@@ -61,7 +61,7 @@ export const startScan = async (req, res) => {
     }
 
     const gitInfo = parseGitHubUrl(repository.repositoryUrl);
-    const branch = repository.branch || 'main';
+    let branch = repository.branch || 'main';
 
     let filesList = [];
     let fetchedFromGitHub = false;
@@ -92,6 +92,7 @@ export const startScan = async (req, res) => {
             treeUrl = `https://api.github.com/repos/${owner}/${repo}/git/trees/${defaultBranch}?recursive=1`;
             response = await fetch(treeUrl, { headers });
             repository.branch = defaultBranch;
+            branch = defaultBranch;
           }
         }
 
@@ -259,6 +260,7 @@ If no vulnerabilities are found, return an empty array [].`;
       console.log(notice);
     }
 
+    console.log(\`Total findings from all files: \${findings.length}\`);
     // Save findings to Vulnerability collection
     const vulnerabilityDocs = findings.map(f => ({
       repositoryId,
