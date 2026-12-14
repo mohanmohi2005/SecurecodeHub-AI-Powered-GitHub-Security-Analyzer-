@@ -49,6 +49,10 @@ const ScanRepository = () => {
       setGithubRepos(response.data.repos);
     } catch (error) {
       console.error("Failed to fetch repos:", error);
+      if (error.response?.status === 400) {
+        setIsGithubConnected(false);
+      }
+      alert(error.response?.data?.error || 'Could not load your repositories from GitHub.');
     } finally {
       setLoadingRepos(false);
     }

@@ -107,6 +107,11 @@ export const getGithubRepos = async (req, res) => {
     res.json({ repos });
   } catch (error) {
     console.error('Failed to fetch GitHub repos:', error.response?.data || error.message);
+    // GitHub rejected the saved login: forget it so the user can connect again
+    if (error.response?.status === 401) {
+      await User.findByIdAndUpdate(req.user.id, { $unset: { githubAccessToken: 1, githubId: 1, githubUsername: 1 } });
+      return res.status(400).json({ error: 'Your GitHub login has expired. Please connect GitHub again.' });
+    }
     res.status(500).json({ error: 'Failed to fetch repositories from GitHub' });
   }
 };
