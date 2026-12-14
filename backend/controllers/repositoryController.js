@@ -1,5 +1,6 @@
 import Repository from '../models/Repository.js';
 import User from '../models/User.js';
+import { githubFetch } from '../utils/githubFetch.js';
 
 export const addRepository = async (req, res) => {
   try {
@@ -93,7 +94,7 @@ export const getRepositoryFile = async (req, res) => {
     }
 
     const userDoc = await User.findById(req.user.id).select('+githubAccessToken');
-    const githubToken = userDoc ? userDoc.githubAccessToken : process.env.GITHUB_TOKEN;
+    const githubToken = userDoc?.githubAccessToken || process.env.GITHUB_TOKEN;
 
     // Parse owner and repo
     let owner = '', repo = '';
@@ -119,9 +120,11 @@ export const getRepositoryFile = async (req, res) => {
       fetchOptions.headers['Authorization'] = `Bearer ${githubToken}`;
     }
 
-    const fileRes = await fetch(apiUrl, fetchOptions);
+    const fileRes = await githubFetch(apiUrl, fetchOptions);
     if (!fileRes.ok) {
-      return res.status(fileRes.status).json({ message: 'Failed to fetch file from GitHub.' });
+      // Never pass GitHub's 401 to the browser: the frontend would treat it as an expired login
+      const status = fileRes.status === 404 ? 404 : 502;
+      return res.status(status).json({ message: `Failed to fetch file from GitHub (error ${fileRes.status}).` });
     }
 
     const content = await fileRes.text();

@@ -82,7 +82,7 @@ export const getGithubRepos = async (req, res) => {
 
     const user = await User.findById(userId).select('+githubAccessToken');
     if (!user || !user.githubAccessToken) {
-      return res.status(401).json({ error: 'GitHub not connected' });
+      return res.status(400).json({ error: 'GitHub not connected' });
     }
 
     const reposResponse = await axios.get('https://api.github.com/user/repos?sort=updated&per_page=100', {
