@@ -29,6 +29,20 @@ const parseGitHubUrl = (urlStr) => {
   return null;
 };
 
+// Calls GitHub; if a token is rejected (401), tries the server token, then no token (public repos)
+const githubFetch = async (url, options) => {
+  let response = await fetch(url, options);
+  if (response.status !== 401 || !options.headers.Authorization) return response;
+  console.warn('GitHub rejected the access token (401). Trying a fallback...');
+  const { Authorization, ...headers } = options.headers;
+  const serverAuth = process.env.GITHUB_TOKEN ? `Bearer ${process.env.GITHUB_TOKEN}` : null;
+  if (serverAuth && serverAuth !== Authorization) {
+    response = await fetch(url, { ...options, headers: { ...headers, Authorization: serverAuth } });
+    if (response.status !== 401) return response;
+  }
+  return fetch(url, { ...options, headers });
+};
+
 // Start a new scan (simulated or real Gemini analysis)
 export const startScan = async (req, res) => {
   const { repositoryId } = req.body;
@@ -65,6 +79,7 @@ export const startScan = async (req, res) => {
 
     let filesList = [];
     let fetchedFromGitHub = false;
+    let githubStatus = null; // GitHub's error code, if the file list request failed
 
     if (gitInfo) {
       const { owner, repo } = gitInfo;
@@ -80,17 +95,17 @@ export const startScan = async (req, res) => {
 
         let treeUrl = `https://api.github.com/repos/${owner}/${repo}/git/trees/${branch}?recursive=1`;
         console.log(`Fetching git tree from: ${treeUrl}`);
-        let response = await fetch(treeUrl, { headers });
+        let response = await githubFetch(treeUrl, { headers });
 
         if (response.status === 404) {
           console.log(`Branch ${branch} not found. Attempting to fetch default branch...`);
-          const repoInfoResponse = await fetch(`https://api.github.com/repos/${owner}/${repo}`, { headers });
+          const repoInfoResponse = await githubFetch(`https://api.github.com/repos/${owner}/${repo}`, { headers });
           if (repoInfoResponse.ok) {
             const repoInfo = await repoInfoResponse.json();
             const defaultBranch = repoInfo.default_branch;
             console.log(`Found default branch: ${defaultBranch}. Fetching tree for ${defaultBranch}...`);
             treeUrl = `https://api.github.com/repos/${owner}/${repo}/git/trees/${defaultBranch}?recursive=1`;
-            response = await fetch(treeUrl, { headers });
+            response = await githubFetch(treeUrl, { headers });
             repository.branch = defaultBranch;
             branch = defaultBranch;
           }
@@ -118,6 +133,7 @@ export const startScan = async (req, res) => {
              throw new Error('GitHub API access forbidden. Ensure the repository is public.');
           }
         } else {
+          githubStatus = response.status;
           console.warn(`GitHub API tree request failed with status: ${response.status}`);
         }
       } catch (err) {
@@ -173,7 +189,7 @@ export const startScan = async (req, res) => {
             if (githubToken) {
               fetchOptions.headers['Authorization'] = `Bearer ${githubToken}`;
             }
-            const fileRes = await fetch(apiUrl, fetchOptions);
+            const fileRes = await githubFetch(apiUrl, fetchOptions);
             if (!fileRes.ok) {
               failureReason = `GitHub returned ${fileRes.status} while reading a file`;
               continue;
@@ -268,7 +284,13 @@ If no vulnerabilities are found, return an empty array [].`;
         console.log(notice);
       }
     } else {
-      notice = 'The repository could not be read from GitHub, so no security analysis was run. No findings are reported.';
+      if (!gitInfo) {
+        notice = 'The repository URL is not a valid GitHub URL, so no security analysis was run.';
+      } else if (fetchedFromGitHub) {
+        notice = 'No supported source files were found in this repository, so no security analysis was run.';
+      } else {
+        notice = `The repository could not be read from GitHub (error ${githubStatus}), so no security analysis was run.`;
+      }
       console.log(notice);
     }
 
