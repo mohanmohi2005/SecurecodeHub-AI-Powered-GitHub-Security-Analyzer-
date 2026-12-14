@@ -132,6 +132,9 @@ export const startScan = async (req, res) => {
     let findings = [];
     let filesScannedCount = 0;
     let notice = null; // shown to the user when no analysis could run
+    let attemptedCount = 0; // files we tried to analyze
+    let analyzedCount = 0; // files the AI returned a usable answer for
+    let failureReason = 'unknown error'; // last reason a file could not be analyzed
 
     if (fetchedFromGitHub && filesList.length > 0) {
       const { owner, repo } = gitInfo;
@@ -152,7 +155,7 @@ export const startScan = async (req, res) => {
       // Use prioritized files if available, otherwise fall back to all files
       const candidates = prioritized.length > 0 ? prioritized : filesList;
       const filesToScan = candidates.slice(0, 10);
-      filesScannedCount = filesList.length;
+      attemptedCount = filesToScan.length;
 
       if (isGeminiConfigured) {
         console.log(`Real Gemini scan requested for ${filesToScan.length} files out of ${filesList.length} total source files...`);
@@ -171,7 +174,10 @@ export const startScan = async (req, res) => {
               fetchOptions.headers['Authorization'] = `Bearer ${githubToken}`;
             }
             const fileRes = await fetch(apiUrl, fetchOptions);
-            if (!fileRes.ok) continue;
+            if (!fileRes.ok) {
+              failureReason = `GitHub returned ${fileRes.status} while reading a file`;
+              continue;
+            }
             const content = await fileRes.text();
 
             // Send to Gemini
@@ -231,23 +237,29 @@ If no vulnerabilities are found, return an empty array [].`;
                 try {
                   const parsedFindings = JSON.parse(cleanJson);
                   if (Array.isArray(parsedFindings)) {
+                    analyzedCount++;
                     console.log(`Found ${parsedFindings.length} vulnerabilities in ${file.path}`);
                     findings.push(...parsedFindings);
                   } else {
+                    failureReason = 'the AI answer was not a list';
                     console.warn(`Gemini returned non-array for ${file.path}:`, typeof parsedFindings);
                   }
                 } catch (parseErr) {
+                  failureReason = 'the AI answer was not valid JSON';
                   console.error(`JSON parse failed for ${file.path}:`, parseErr.message);
                   console.error('Raw Gemini output:', textOutput.substring(0, 500));
                 }
               } else {
+                failureReason = 'the AI returned an empty answer';
                 console.warn(`Gemini returned empty text for ${file.path}`);
               }
             } else {
+              failureReason = `Gemini API returned ${geminiRes.status}`;
               const errBody = await geminiRes.text().catch(() => '');
               console.error(`Gemini API call failed for ${file.path} with status: ${geminiRes.status}`, errBody.substring(0, 300));
             }
           } catch (fileErr) {
+            failureReason = fileErr.message;
             console.error(`Error scanning file ${file.path} with Gemini:`, fileErr);
           }
         }
@@ -261,6 +273,19 @@ If no vulnerabilities are found, return an empty array [].`;
     }
 
     console.log('Total findings from all files: ' + findings.length);
+
+    // Never report a clean result (score 100) when nothing was actually analyzed
+    if (analyzedCount === 0) {
+      scanHistory.status = 'failed';
+      await scanHistory.save();
+      return res.status(502).json({
+        message: notice || `Scan failed: no files could be analyzed (${failureReason}).`
+      });
+    }
+    filesScannedCount = analyzedCount;
+    if (analyzedCount < attemptedCount) {
+      notice = `Only ${analyzedCount} of ${attemptedCount} files could be analyzed (${failureReason}). Results are incomplete.`;
+    }
     // Save findings to Vulnerability collection
     const vulnerabilityDocs = findings.map(f => ({
       repositoryId,
